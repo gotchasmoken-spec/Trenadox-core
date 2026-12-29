@@ -1,17 +1,31 @@
-# Smoothing ink scores on three Herculaneum scroll regions
+# InkCheck 1.0
+Michael Edward Hamersly · Trenadox · AI-assisted development
 
-Michael Edward Hamersly, Trenadox. Exploratory work with AI-assisted coding and analysis.
+Does a detector recover more annotated ink when it is allowed the same number of false marks? InkCheck compares paired probability maps on the same registered pixels. It exports an offline HTML report with full labeled extents and a CSV with confusion counts, precision, recall, balanced accuracy, ROC AUC and changed decisions. Open example/InkCheck.html locally.
 
-This tool takes an existing model's probability map and averages nearby scores with a Gaussian kernel of standard deviation 10 pixels. Dividing by the filtered coverage mask prevents missing tiles from acting like background. This is a standard filtering operation. The contribution is a practical test of when it helps on these scrolls.
+## Run with your predictions
+Use Python 3.11 or newer in a fresh environment. Run these commands from this directory.
 
-## Run
+    python -m pip install -r requirements.txt
+    python -m unittest
+    python inkcheck.py region.npz --cut 0.45 --out report
 
-Install Python 3, NumPy, SciPy and Pillow with `python -m pip install numpy scipy pillow`. Run `python smooth.py input.tif output.tif` on a single float32 probability TIFF with values between 0 and 1. Zero denotes missing coverage by default, as in this experiment. If zero is a valid prediction, add `--coverage valid.png` with nonzero pixels marking available predictions. Output is float32 TIFF. Keep the raw map for comparison. For tiled processing use a 40-pixel halo before trimming.
+Supply one or more NPZ paths with unique names, one per region. Use a boolean 2D mask of jointly covered, independently annotated pixels. Provide truth (binary), baseline and candidate (finite probabilities) on the same grid or flattened in mask row-major order. Registration must be checked upstream. Both classes must occur. Zero is a valid score. This runnable toy example creates region.npz.
 
-## Comparison
+    import numpy as np
+    np.savez("region.npz", mask=np.ones((2,2), bool), truth=[0,0,1,1],
+             baseline=[.1,.8,.3,.9], candidate=[.1,.7,.75,.8])
 
-The [public checkpoint](https://huggingface.co/scrollprize/ink_9um) is hybrid_3d2d-seed43 step-060000. We used a CPU implementation on [public 9 µm labels](https://huggingface.co/buckets/scrollprize/datasets/tree/ink_9um), segments pherc0139-w016, pherc0814-46527 and pherc1667-w029. See the [published benchmark](https://github.com/DomRusso2/ink9um-dense). Center 17 of 21 planes, 128-pixel tiles, 64-pixel stride, Hann blending. Predict on tiles touching the validation mask, smooth before scoring, and evaluate only the middle-plane validation pixels. Mask-dependent tile coverage may influence edge results. The full-volume effect remains untested.
+## Interpretation
+At the common cutoff, count baseline false positives in each region. For the cap diagnostic, find the next negative score beyond this allowance in descending order and require a strictly higher candidate score. Exclude ties together. If every negative is allowed, use zero. An above-one threshold means no predictions. Precision is blank for empty predictions. This uses evaluation labels and may favor the candidate. It cannot establish a deployable threshold. Fit operating thresholds on separate calibration data before deployment. Pixel counts are spatially correlated.
 
-In comparison.csv, CPU means raw scores and Smooth means filtered scores. Balanced accuracy averages sensitivity and specificity. AUC measures ranking. Precision reports the fraction of predicted ink that matches labels. Recall reports the fraction of labeled ink recovered. FP and FN count false positives and false negatives.
+## Real example
+[ScrollPrize weights](https://huggingface.co/scrollprize/ink_9um) hybrid_3d2d seed43 step 060000. [Aligned annotations](https://huggingface.co/buckets/scrollprize/datasets/tree/ink_9um). [Smoothing procedure](https://github.com/gotchasmoken-spec/Trenadox-core/tree/vesuvius-progress-2026-12). Center 17 of 21 planes, 128 px tiles at stride 64 with Hann blending. Coverage-normalized Gaussian smoothing at sigma 10 px. Validation-mask-dependent tile coverage may affect edges. Exploratory, previously examined regions. No confirmed text.
 
-Mean AUC rose from 0.8960 to 0.9105. At the same 0.45 cutoff, mean balanced accuracy rose from 81.88% to 82.17%, with 1,793 additional true positives and 1,503 additional false positives in total. At 0.50, mean balanced accuracy fell from 80.90% to 80.52%. Much of the extra recovery comes from lowering the cutoff. Nearby strokes can merge. No independent test, newly deciphered text or improvement in expert legibility is claimed.
+| Region | Raw TP | Smoothed TP at cap | FP each |
+|---|---:|---:|---:|
+| PHerc 0814 46527 |39436|39131|8978|
+| PHerc 0139 w016 |30235|30262|12231|
+| PHerc 1667 w029 |71204|72162|31349|
+
+At 0.45 smoothing adds 1793 true and 1503 false detections. At the cap, the net gain is 680 with one regression. Means weight regions equally. Counts pool pixels. The example includes outputs only. The optional replay.py adapter expects the extracted Trenadox-016 frozen arrays with region codes as filenames. The general CLI and tests require no private files.
